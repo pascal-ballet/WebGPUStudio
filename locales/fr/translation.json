@@ -99,6 +99,15 @@
   "export": {
     "engine_language": "Langage du moteur de simulation",
     "simulation_language": "Langage de la simulation",
+    "view_2d": "Visualisation 2D",
+    "view_3d": "Visualisation 3D",
+    "availability": "Sélectionnez C++ et WGSL pour créer un standalone.",
+    "creating": "Création de l’archive…",
+    "created": "Archive créée.",
+    "failed": "Échec de l’export",
+    "invalid_pass": "Une passe active n’a pas de shader de calcul.",
+    "invalid_loop": "Une boucle de la liste des passes est incomplète.",
+    "no_pass": "Ajoutez une passe de calcul active avant d’exporter.",
     "create": "Créer Standalone",
     "close": "Fermer"
   },

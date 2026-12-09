@@ -3939,7 +3939,68 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const exportBtn = document.getElementById('exportBtn');
   const exportDialog = document.getElementById('exportDialog');
-  exportBtn?.addEventListener('click', () => exportDialog.showModal());
+  if (exportBtn && exportDialog) {
+    const engine = document.getElementById('exportEngineLanguage');
+    const simulation = document.getElementById('exportSimulationLanguage');
+    const view2D = document.getElementById('exportView2D');
+    const view3D = document.getElementById('exportView3D');
+    const create = document.getElementById('createStandaloneBtn');
+    const availability = document.getElementById('exportAvailability');
+    const status = document.getElementById('exportStatus');
+    let exporting = false;
+
+    const refresh = () => {
+      const supported = engine.value === 'cpp' && simulation.value === 'wgsl';
+      create.disabled = exporting || !supported;
+      availability.classList.toggle('hidden', supported);
+    };
+    const setStatus = (message) => {
+      status.textContent = message;
+      status.classList.toggle('hidden', !message);
+    };
+    const onSelectionChange = () => {
+      if (!exporting) setStatus('');
+      refresh();
+    };
+    engine.addEventListener('change', onSelectionChange);
+    simulation.addEventListener('change', onSelectionChange);
+    exportBtn.addEventListener('click', () => {
+      onSelectionChange();
+      exportDialog.showModal();
+    });
+
+    create.addEventListener('click', async () => {
+      if (create.disabled) return;
+      exporting = true;
+      refresh();
+      setStatus(t('export.creating', null, 'Création de l’archive…'));
+      try {
+        const name = getProjectName();
+        const archive = await window.WebGPUStudioStandalone.create(
+          getSimulationProject(), {
+            name,
+            view2D: view2D.checked,
+            view3D: view3D.checked,
+            selectedBufferId: selectedTextureId,
+          }, StudioCore,
+        );
+        const url = URL.createObjectURL(archive);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = sanitizeProjectFileName(name) + '-cpp-wgsl.zip';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setStatus(t('export.created', null, 'Archive créée.'));
+      } catch (error) {
+        setStatus(t('export.failed', null, 'Échec de l’export') + ' — ' + (error.message || error));
+      } finally {
+        exporting = false;
+        refresh();
+      }
+    });
+  }
 
   if (saveBtn) {
     saveBtn.addEventListener('click', () => {

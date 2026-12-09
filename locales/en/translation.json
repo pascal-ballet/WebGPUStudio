@@ -99,6 +99,15 @@
   "export": {
     "engine_language": "Simulation engine language",
     "simulation_language": "Simulation language",
+    "view_2d": "2D visualization",
+    "view_3d": "3D visualization",
+    "availability": "Select C++ and WGSL to create a standalone.",
+    "creating": "Creating the archive…",
+    "created": "Archive created.",
+    "failed": "Export failed",
+    "invalid_pass": "An active pass has no compute shader.",
+    "invalid_loop": "The pass list contains an unmatched loop marker.",
+    "no_pass": "Add an active compute pass before exporting.",
     "create": "Create Standalone",
     "close": "Close"
   },

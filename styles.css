@@ -196,6 +196,22 @@ select option, select optgroup {
   background: rgba(17, 24, 39, 0.35);
 }
 
+.export-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+.export-views .checkbox,
+.export-status {
+  margin: 0;
+}
+
+.export-status {
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .export-dialog .solid {
   align-self: flex-end;
 }
