@@ -3937,6 +3937,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     stopCurrentExecution(true);
   });
 
+  const exportBtn = document.getElementById('exportBtn');
+  const exportDialog = document.getElementById('exportDialog');
+  exportBtn?.addEventListener('click', () => exportDialog.showModal());
+
   if (saveBtn) {
     saveBtn.addEventListener('click', () => {
       setProjectName(projectNameInput?.value ?? projectName);

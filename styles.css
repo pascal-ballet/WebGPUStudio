@@ -182,6 +182,24 @@ select option, select optgroup {
   padding: 16px;
 }
 
+.export-dialog {
+  width: min(420px, calc(100% - 32px));
+  color: var(--text);
+}
+
+.export-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(8px);
+}
+
+:root[data-theme="light"] .export-dialog::backdrop {
+  background: rgba(17, 24, 39, 0.35);
+}
+
+.export-dialog .solid {
+  align-self: flex-end;
+}
+
 .help-modal {
   width: min(1200px, 100%);
 }

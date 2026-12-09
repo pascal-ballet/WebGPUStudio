@@ -113,6 +113,37 @@
   </div>
 
 
+  <dialog class="modal-content export-dialog" id="exportDialog" aria-labelledby="exportTitle">
+    <div class="modal-header">
+      <h2 class="panel-title" id="exportTitle" data-i18n="toolbar.export">Exporter</h2>
+      <form method="dialog">
+        <button class="ghost small" data-i18n="export.close">Fermer</button>
+      </form>
+    </div>
+    <div class="form">
+      <label>
+        <span data-i18n="export.engine_language">Langage du moteur de simulation</span>
+        <select id="exportEngineLanguage" autofocus>
+          <option value="csharp">C#</option>
+          <option value="cpp" selected>C++</option>
+          <option value="js">JS</option>
+          <option value="julia">Julia</option>
+          <option value="python">Python</option>
+          <option value="rust">Rust</option>
+        </select>
+      </label>
+      <label>
+        <span data-i18n="export.simulation_language">Langage de la simulation</span>
+        <select id="exportSimulationLanguage">
+          <option value="cuda" selected>Cuda</option>
+          <option value="opencl">OpenCL</option>
+          <option value="wgsl">WGSL</option>
+        </select>
+      </label>
+      <button class="solid" id="createStandaloneBtn" type="button" data-i18n="export.create">Créer Standalone</button>
+    </div>
+  </dialog>
+
   <div class="app-shell">
     <aside class="system-panel hidden" id="systemInfoModal" aria-labelledby="systemInfoTitle">
       <div class="system-panel-resize" id="systemInfoResize" aria-hidden="true"></div>
@@ -218,6 +249,7 @@
       <button class="ghost" id="newProjectBtn" data-i18n="toolbar.new">Nouveau</button>
       <button class="ghost" id="loadBtn" data-i18n="toolbar.load">Charger</button>
       <button class="ghost" id="saveBtn" data-i18n="toolbar.save">Sauver</button>
+      <button class="ghost" id="exportBtn" type="button" data-i18n="toolbar.export">Exporter</button>
       <span class="toolbar-separator" aria-hidden="true"></span>
       <button class="solid" id="compileBtn" data-i18n="toolbar.compile">Compile</button>
       <button class="ghost" id="stepBtn" data-i18n="toolbar.step">Step</button>

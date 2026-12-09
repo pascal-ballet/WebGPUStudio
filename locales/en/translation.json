@@ -83,6 +83,7 @@
     "new": "New",
     "load": "Load",
     "save": "Save",
+    "export": "Export",
     "examples": "Examples",
     "help": "Help",
     "tuto": "Missions",
@@ -94,6 +95,12 @@
     "step_counter": "step = {{count}}",
     "values_empty": "Values: —",
     "value_at": "Val ({{x}},{{y}}): {{value}}"
+  },
+  "export": {
+    "engine_language": "Simulation engine language",
+    "simulation_language": "Simulation language",
+    "create": "Create Standalone",
+    "close": "Close"
   },
   "help": {
     "title": "Help",
