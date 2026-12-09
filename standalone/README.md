@@ -44,6 +44,11 @@ Use --headless to run without a window, --steps N to limit the number
 of steps, and --steps 0 to inspect or dump the original buffers. With a
 window, the view remains open when the step limit is reached.
 
+Headless runs report the number of completed steps and their elapsed
+time in seconds. The measurement includes waiting for the GPU to finish
+the requested steps. Initialization and optional buffer output are outside
+the measurement.
+
 The optional output directory receives one binary file per buffer,
 named as in project.inc. Layout is little-endian, X then Y then Z, with
 32-bit components. vec3<f32> cells have one extra 32-bit padding lane.

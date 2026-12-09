@@ -87,6 +87,9 @@
 
   function buildProject(project, options, core) {
     const files = [];
+    const openCl = options.target === 'opencl';
+    const uniformBindings = ['step', 'mouseX', 'mouseY', 'mouseZ', 'mouseBtn', 'key']
+      .map((key) => core.UNIFORM_BINDINGS[key]);
     const bufferIndices = new Map(project.textures.map((texture, index) => [texture.id, index]));
     const shaders = new Map(project.shaders.map((shader) => [shader.id, { ...shader }]));
     const shaderIndices = new Map();
@@ -114,10 +117,24 @@
         project, shader, core.USER_BINDING_OFFSET, primaryName, primary?.type,
       ).code;
       const index = shaderIndices.size;
-      const path = 'shader-' + index + '.wgsl';
+      const path = 'shader-' + index + (openCl ? '.cl' : '.wgsl');
       const indices = selected.map((texture) => bufferIndices.get(texture.id));
-      files.push(['simulation/' + path, code]);
-      shaderDefinitions.push('    {' + [cppString(path), cppString(core.sanitizeEntryName(shader.name)), '{' + indices.join(', ') + '}'].join(', ') + '},');
+      let entryPoint = core.sanitizeEntryName(shader.name);
+      let source = code;
+      if (openCl) {
+        const bindings = new Map(selected.map((texture, order) => [core.BUFFER_BINDING_OFFSET + order, {
+          order, capacity: texture.size.x * texture.size.y * texture.size.z,
+        }]));
+        uniformBindings.forEach((binding, order) => bindings.set(binding, { order: selected.length + order }));
+        try {
+          source = global.WebGPUStudioOpenCL.translate(code, entryPoint, bindings);
+        } catch (error) {
+          throw new Error(shader.name + ' (OpenCL): ' + error.message, { cause: error });
+        }
+        entryPoint = 'wgstudio_kernel';
+      }
+      files.push(['simulation/' + path, source]);
+      shaderDefinitions.push('    {' + [cppString(path), cppString(entryPoint), '{' + indices.join(', ') + '}'].join(', ') + '},');
       shaderIndices.set(id, index);
       return index;
     }
@@ -153,16 +170,16 @@
       return '    {Op::Dispatch, ' + [command.shader, ...command.dimensions].join(', ') + '},';
     });
 
-    const uniformBindings = ['step', 'mouseX', 'mouseY', 'mouseZ', 'mouseBtn', 'key']
-      .map((key) => core.UNIFORM_BINDINGS[key]);
     files.push(['project.inc', [
       'const char* projectName = ' + cppString(options.name) + ';',
       'constexpr bool view2D = ' + Boolean(options.view2D) + ';',
       'constexpr bool view3D = ' + Boolean(options.view3D) + ';',
       'constexpr size_t initialBuffer = ' + (bufferIndices.get(options.selectedBufferId) ?? 0) + ';',
-      'constexpr uint32_t firstStorageBinding = ' + core.BUFFER_BINDING_OFFSET + ';',
-      'constexpr std::array<uint32_t, 6> uniformBindings = {' + uniformBindings.join(', ') + '};',
-      'constexpr uint32_t maxDispatch = ' + maxDispatch + ';',
+      ...(openCl ? [] : [
+        'constexpr uint32_t firstStorageBinding = ' + core.BUFFER_BINDING_OFFSET + ';',
+        'constexpr std::array<uint32_t, 6> uniformBindings = {' + uniformBindings.join(', ') + '};',
+        'constexpr uint32_t maxDispatch = ' + maxDispatch + ';',
+      ]),
       'const std::vector<BufferSpec> bufferSpecs = {', ...bufferDefinitions, '};',
       'const std::vector<ShaderSpec> shaderSpecs = {', ...shaderDefinitions, '};',
       'const std::vector<Instruction> instructions = {', ...instructions, '};',
@@ -175,9 +192,22 @@
       'set(CMAKE_CXX_STANDARD 20)',
       'set(CMAKE_CXX_STANDARD_REQUIRED ON)',
       'find_package(Threads REQUIRED)',
-      'find_package(Dawn REQUIRED CONFIG)',
       'add_executable(standalone main.cpp)',
-      'target_link_libraries(standalone PRIVATE dawn::webgpu_dawn)',
+      ...(openCl ? [
+        'find_package(OpenCL QUIET)',
+        'if(NOT TARGET OpenCL::OpenCL)',
+        '  include(FetchContent)',
+        '  FetchContent_Declare(opencl_headers GIT_REPOSITORY https://github.com/KhronosGroup/OpenCL-Headers.git GIT_TAG v2025.07.22 GIT_SHALLOW TRUE)',
+        '  FetchContent_Declare(opencl_loader GIT_REPOSITORY https://github.com/KhronosGroup/OpenCL-ICD-Loader.git GIT_TAG v2025.07.22 GIT_SHALLOW TRUE)',
+        '  set(OPENCL_ICD_LOADER_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)',
+        '  FetchContent_MakeAvailable(opencl_headers opencl_loader)',
+        'endif()',
+        'target_compile_definitions(standalone PRIVATE WITH_OPENCL)',
+        'target_link_libraries(standalone PRIVATE OpenCL::OpenCL)',
+      ] : [
+        'find_package(Dawn REQUIRED CONFIG)',
+        'target_link_libraries(standalone PRIVATE dawn::webgpu_dawn)',
+      ]),
       ...(options.view2D || options.view3D ? [
         'include(FetchContent)',
         'set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)',
@@ -195,26 +225,28 @@
       '  VERBATIM)',
       'add_dependencies(standalone simulation_assets)',
       'if(WIN32)',
-      '  set(target_arch "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")',
-      '  if(NOT target_arch)',
-      '    set(target_arch "${CMAKE_SYSTEM_PROCESSOR}")',
-      '  endif()',
-      '  string(TOLOWER "${target_arch}" target_arch)',
-      '  if(target_arch MATCHES "arm64|aarch64")',
-      '    set(dxc_arch arm64)',
-      '  elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)',
-      '    set(dxc_arch x64)',
-      '  else()',
-      '    set(dxc_arch x86)',
-      '  endif()',
-      '  find_path(STANDALONE_DXC_DIR NAMES dxcompiler.dll',
-      '    HINTS ENV WindowsSdkDir "[HKLM/SOFTWARE/Microsoft/Windows Kits/Installed Roots;KitsRoot10]"',
-      '    PATH_SUFFIXES "Redist/D3D/${dxc_arch}" NO_DEFAULT_PATH)',
-      '  if(NOT STANDALONE_DXC_DIR)',
-      '    message(STATUS "DXC runtime not found. For Direct3D 12, set STANDALONE_DXC_DIR.")',
-      '  endif()',
+      ...(openCl ? [] : [
+        '  set(target_arch "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")',
+        '  if(NOT target_arch)',
+        '    set(target_arch "${CMAKE_SYSTEM_PROCESSOR}")',
+        '  endif()',
+        '  string(TOLOWER "${target_arch}" target_arch)',
+        '  if(target_arch MATCHES "arm64|aarch64")',
+        '    set(dxc_arch arm64)',
+        '  elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)',
+        '    set(dxc_arch x64)',
+        '  else()',
+        '    set(dxc_arch x86)',
+        '  endif()',
+        '  find_path(STANDALONE_DXC_DIR NAMES dxcompiler.dll',
+        '    HINTS ENV WindowsSdkDir "[HKLM/SOFTWARE/Microsoft/Windows Kits/Installed Roots;KitsRoot10]"',
+        '    PATH_SUFFIXES "Redist/D3D/${dxc_arch}" NO_DEFAULT_PATH)',
+        '  if(NOT STANDALONE_DXC_DIR)',
+        '    message(STATUS "DXC runtime not found. For Direct3D 12, set STANDALONE_DXC_DIR.")',
+        '  endif()',
+      ]),
       '  add_custom_command(TARGET standalone POST_BUILD COMMAND ${CMAKE_COMMAND}',
-      '    "-DDXC_DIR=${STANDALONE_DXC_DIR}"',
+      ...(openCl ? [] : ['    "-DDXC_DIR=${STANDALONE_DXC_DIR}"']),
       '    "-DDESTINATION=$<TARGET_FILE_DIR:standalone>"',
       '    "-DRUNTIME_DLLS=$<JOIN:$<TARGET_RUNTIME_DLLS:standalone>,;>"',
       '    -P "${CMAKE_CURRENT_SOURCE_DIR}/copy-runtime.cmake" VERBATIM)',
@@ -222,11 +254,13 @@
       '',
     ].join('\n')]);
     files.push(['copy-runtime.cmake', [
-      'foreach(name dxcompiler.dll dxil.dll d3dcompiler_47.dll)',
-      '  if(EXISTS "${DXC_DIR}/${name}")',
-      '    list(APPEND RUNTIME_DLLS "${DXC_DIR}/${name}")',
-      '  endif()',
-      'endforeach()',
+      ...(openCl ? [] : [
+        'foreach(name dxcompiler.dll dxil.dll d3dcompiler_47.dll)',
+        '  if(EXISTS "${DXC_DIR}/${name}")',
+        '    list(APPEND RUNTIME_DLLS "${DXC_DIR}/${name}")',
+        '  endif()',
+        'endforeach()',
+      ]),
       'foreach(dll IN LISTS RUNTIME_DLLS)',
       '  file(COPY "${dll}" DESTINATION "${DESTINATION}")',
       'endforeach()',
@@ -235,14 +269,38 @@
     return files;
   }
 
+  const openClBuildInstructions = [
+    '## Build', '',
+    'Install CMake 3.24 or later, Git, a C++20 toolchain and an OpenCL driver.',
+    'CMake looks for the OpenCL SDK and fetches the Khronos headers and ICD',
+    'loader if needed. The OpenCL driver provides the actual compute device.', '',
+    'From the directory where you extracted the archive:', '',
+    '    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release',
+    '    cmake --build build --config Release', '',
+    'For graphical views, CMake finds or builds raylib 5.5.', '',
+    '## Shader conversion', '',
+    'The .cl files are generated from the Studio WGSL shaders and are editable.',
+    'The converter targets OpenCL C 1.2 and supports Studio storage buffers,',
+    'scalar/vector arithmetic, helper functions, parameters and common control flow.',
+    'Some WGSL constructs are outside this subset, including textures, atomics,',
+    'shared workgroup variables and f16. Conversion errors identify the shader',
+    'and the line in its combined WGSL source when available.', '', '',
+  ].join('\n');
+
   async function create(project, options, core) {
     const files = buildProject(project, options, core);
-    const templates = ['main.cpp', 'README.md'];
+    const openCl = options.target === 'opencl';
+    const templates = ['main.cpp', openCl ? 'opencl.inc' : 'webgpu.inc', 'README.md'];
     if (options.view2D || options.view3D) templates.push('visualization.inc');
     const templateFiles = await Promise.all(templates.map(async (name) => {
       const response = await fetch('standalone/' + name);
       if (!response.ok) throw new Error('HTTP ' + response.status + ' (' + name + ')');
-      return [name, await response.text()];
+      let source = await response.text();
+      if (openCl && name === 'README.md') {
+        source = source.replace('WGSL compute shaders', 'OpenCL C 1.2 kernels')
+          .replace(/^## Build[\s\S]*?(?=^## Run)/m, openClBuildInstructions);
+      }
+      return [name, source];
     }));
     return createZip([...files, ...templateFiles]);
   }

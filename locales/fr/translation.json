@@ -101,7 +101,7 @@
     "simulation_language": "Langage de la simulation",
     "view_2d": "Visualisation 2D",
     "view_3d": "Visualisation 3D",
-    "availability": "Sélectionnez C++ et WGSL pour créer un standalone.",
+    "availability": "Sélectionnez C++ et WGSL ou OpenCL pour créer un standalone.",
     "creating": "Création de l’archive…",
     "created": "Archive créée.",
     "failed": "Échec de l’export",

@@ -150,7 +150,7 @@
           <span data-i18n="export.view_3d">Visualisation 3D</span>
         </label>
       </div>
-      <p class="export-status" id="exportAvailability" data-i18n="export.availability">Sélectionnez C++ et WGSL pour créer un standalone.</p>
+      <p class="export-status" id="exportAvailability" data-i18n="export.availability">Sélectionnez C++ et WGSL ou OpenCL pour créer un standalone.</p>
       <p class="export-status hidden" id="exportStatus" role="status"></p>
       <button class="solid" id="createStandaloneBtn" type="button" data-i18n="export.create" disabled>Créer Standalone</button>
     </div>
@@ -711,6 +711,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.3/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.3/firebase-firestore-compat.js"></script>
   <script src="webgpustudio.js"></script>
+  <script src="standalone/opencl-translator.js"></script>
   <script src="standalone-export.js"></script>
   <script src="app.js"></script>
 </body>
