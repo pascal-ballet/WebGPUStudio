@@ -348,7 +348,7 @@
     num_workgroups: 'get_num_groups',
   };
 
-  class OpenClEmitter {
+  class ComputeEmitter {
     constructor(module, entry, bindings, parser) {
       this.parser = parser;
       this.prelude = [];
@@ -379,6 +379,14 @@
       if (!this.entry?.attrs.has('compute')) throw new Error('WGSL compute entry "' + entry + '" was not found.');
     }
 
+    itemName(type) { return itemName(type); }
+
+    cast(value, type) { return cast(value, type); }
+
+    zero(type) { return zero(type); }
+
+    privatePointer(type) { return '__private ' + this.itemName(type) + '*'; }
+
     fail(message, node) { this.parser.fail(message, node.token); }
 
     resolveType(node, env = new Map()) {
@@ -397,11 +405,11 @@
         const element = this.resolveType(node.element, env);
         if (!node.count) return { element, count: null };
         const count = this.expr(node.count, env).code;
-        const key = itemName(element) + '[' + count + ']';
+        const key = this.itemName(element) + '[' + count + ']';
         if (!this.arrays.has(key)) {
           const cname = 'wg_array_' + this.arrays.size;
           this.arrays.set(key, { cname, element, count });
-          this.prelude.push('typedef struct { ' + itemName(element) + ' items[' + count + ']; } ' + cname + ';');
+          this.prelude.push('typedef struct { ' + this.itemName(element) + ' items[' + count + ']; } ' + cname + ';');
         }
         return this.arrays.get(key);
       }
@@ -417,7 +425,7 @@
         const cname = 'wg_type_' + node.name;
         declaration.resolved = { cname, fields };
         this.prelude.push('typedef struct {\n' + Array.from(fields, ([name, type]) =>
-          '    ' + itemName(type) + ' ' + userName(name) + ';').join('\n') + '\n} ' + cname + ';');
+          '    ' + this.itemName(type) + ' ' + userName(name) + ';').join('\n') + '\n} ' + cname + ';');
       }
       this.defining.delete(declaration);
       return declaration.resolved;
@@ -450,7 +458,7 @@
       const type = constant.type ? this.resolveType(constant.type) : initial.type;
       const code = 'wg_const_' + name;
       const result = expression(code, type);
-      this.prelude.push('#define ' + code + ' (' + cast(initial, type) + ')');
+      this.prelude.push('#define ' + code + ' (' + this.cast(initial, type) + ')');
       this.globals.set(name, result);
       this.defining.delete(constant);
       return result;
@@ -461,10 +469,10 @@
       const initial = node.value && this.expr(node.value, new Map());
       if (!initial && !node.type) this.fail('private variable has no type or initial value', node);
       const type = node.type ? this.resolveType(node.type) : concrete(initial.type);
-      if (!itemName(type)) this.fail('runtime-sized private array', node);
+      if (!this.itemName(type)) this.fail('runtime-sized private array', node);
       const pointer = 'wg_private_' + node.name;
       const value = 'wg_private_value_' + node.name;
-      const declare = itemName(type) + ' ' + value + ' = ' + (initial ? cast(initial, type) : zero(type));
+      const declare = this.itemName(type) + ' ' + value + ' = ' + (initial ? this.cast(initial, type) : this.zero(type));
       this.privateVariables.push({ pointer, type, value, declare });
       this.globals.set(node.name, expression('(*' + pointer + ')', type, 'private'));
     }
@@ -512,7 +520,7 @@
             const element = value.type.element;
             return expression(element.count === null ? value.code : '(*' + value.code + ')', element, value.type.pointer);
           }
-          return expression('(' + op + value.code + ')', value.type);
+          return this.unary(op, value);
         }
         case 'member': {
           const base = this.expr(node.base, env);
@@ -521,7 +529,7 @@
           }
           if (base.type.lanes > 1 && /^[xyzwrgba]{1,4}$/.test(node.member)) {
             const swizzle = node.member.replace(/[rgba]/g, (component) => 'xyzw'['rgba'.indexOf(component)]);
-            return expression(base.code + '.' + swizzle, numeric(base.type.base, swizzle.length), base.address);
+            return this.swizzle(base, swizzle);
           }
           this.fail('unknown member "' + node.member + '"', node);
           break;
@@ -533,7 +541,7 @@
           const index = this.expr(node.index, env).code;
           const limit = base.capacity !== undefined ? String(base.capacity) :
             (base.type.count || (base.type.lanes > 1 ? String(base.type.lanes) : null));
-          const subscript = env.get(node) ?? (limit ? 'min((uint)(' + index + '), (uint)(' + limit + ' - 1))' : index);
+          const subscript = env.get(node) ?? (limit ? this.clampIndex(index, limit) : index);
           return expression(base.code + (base.type.count ? '.items' : '') + '[' + subscript + ']', element, base.address);
         }
         case 'binary': return this.binary(node, env);
@@ -542,13 +550,21 @@
       }
     }
 
+    unary(op, value) { return expression('(' + op + value.code + ')', value.type); }
+
+    clampIndex(index, limit) { return 'min((uint)(' + index + '), (uint)(' + limit + ' - 1))'; }
+
+    swizzle(base, subfields) {
+      return expression(base.code + '.' + subfields, numeric(base.type.base, subfields.length), base.address);
+    }
+
     binary(node, env) {
       const left = this.expr(node.left, env);
       const right = this.expr(node.right, env);
       const op = node.token.value;
       const type = common(left.type, right.type);
-      const L = cast(left, type);
-      const R = cast(right, type);
+      const L = this.cast(left, type);
+      const R = this.cast(right, type);
       if (op === '%' && concrete(type).base === 'f32') return expression('fmod(' + L + ', ' + R + ')', type);
       if (['==', '!=', '<', '>', '<=', '>=', '&&', '||'].includes(op)) {
         const result = '(' + L + ' ' + op + ' ' + R + ')';
@@ -556,13 +572,13 @@
         return expression(result, output);
       }
       if (op === '<<' || op === '>>') {
-        const shift = cast(right, numeric('u32', type.lanes));
-        const shifted = op === '<<' ? cast(left, numeric('u32', type.lanes)) : L;
-        return expression('(' + itemName(type) + ')(' + shifted + ' ' + op + ' (' + shift + ' & 31u))', type);
+        const shift = this.cast(right, numeric('u32', type.lanes));
+        const shifted = op === '<<' ? this.cast(left, numeric('u32', type.lanes)) : L;
+        return expression('(' + this.itemName(type) + ')(' + shifted + ' ' + op + ' (' + shift + ' & 31u))', type);
       }
       if (type.base === 'i32' && ['+', '-', '*'].includes(op)) {
         const bits = numeric('u32', type.lanes);
-        return expression('as_' + itemName(type) + '(' + cast(left, bits) + ' ' + op + ' ' + cast(right, bits) + ')', type);
+        return expression('as_' + this.itemName(type) + '(' + this.cast(left, bits) + ' ' + op + ' ' + this.cast(right, bits) + ')', type);
       }
       return expression('(' + L + ' ' + op + ' ' + R + ')', type);
     }
@@ -584,27 +600,22 @@
       if (fn) {
         if (fn.attrs.has('compute') || args.length !== fn.params.length) this.fail('invalid call to "' + name + '"', node);
         this.used.add(fn);
-        const parameters = fn.params.map((param, index) => cast(args[index], this.resolveType(param.type)));
+        const parameters = fn.params.map((param, index) => this.cast(args[index], this.resolveType(param.type)));
         return expression('wg_fn_' + name + '(' + [...parameters, ...this.helperArguments()].join(', ') + ')',
           this.resolveType(fn.type));
       }
       if (name === 'bitcast') {
         if (!template || args.length !== 1) this.fail('invalid bitcast', node);
         const type = this.resolveType(template.element);
-        return expression('as_' + itemName(type) + '(' + cast(args[0], concrete(args[0].type)) + ')', type);
+        return this.bitcast(args[0], type);
       }
       if (name === 'select') {
         if (args.length !== 3) this.fail('invalid select', node);
         const type = concrete(common(args[0].type, args[1].type));
-        const values = args.slice(0, 2).map((value) => cast(value, type));
-        if (type.base === 'bool') {
-          return expression('(' + args[2].code + ' ? ' + values[1] + ' : ' + values[0] + ')', type);
-        }
-        const mask = type.lanes === 1 || args[2].type.lanes > 1 ? args[2].code : '-(int)(' + args[2].code + ')';
-        return expression('select(' + [...values, '(' + itemName(numeric(type.base === 'u32' ? 'u32' : 'i32', type.lanes)) + ')(' + mask + ')'].join(', ') + ')', type);
+        return this.select(args, type);
       }
       if (name === 'workgroupBarrier' || name === 'storageBarrier') {
-        return expression('barrier(' + (name === 'workgroupBarrier' ? 'CLK_LOCAL_MEM_FENCE' : 'CLK_GLOBAL_MEM_FENCE') + ')', voidType);
+        return this.barrier(name);
       }
 
       if (['i32', 'u32', 'f32', 'bool', 'array'].includes(name) || /^vec[234][fiub]?$/.test(name) || this.types.has(name)) {
@@ -620,31 +631,60 @@
         } else {
           type = this.resolveType(template ?? { name, token }, env);
         }
-        if (!args.length) return expression(zero(type), type);
+        if (!args.length) return expression(this.zero(type), type);
         if (type.fields) {
-          const values = Array.from(type.fields.values(), (field, i) => cast(args[i], field));
-          return expression('(' + itemName(type) + '){' + values.join(', ') + '}', type);
+          const values = Array.from(type.fields.values(), (field, i) => this.cast(args[i], field));
+          return this.aggregate(type, values.join(', '));
         }
         if (type.count) {
-          return expression('(' + itemName(type) + '){{' + args.map((arg) => cast(arg, type.element)).join(', ') + '}}', type);
+          return this.aggregate(type, '{' + args.map((arg) => this.cast(arg, type.element)).join(', ') + '}');
         }
-        if (args.length === 1) return expression(cast(args[0], type), type);
-        const values = args.map((arg) => cast(arg, numeric(type.base, arg.type.lanes)));
-        return expression('(' + itemName(type) + ')(' + values.join(', ') + ')', type);
+        if (args.length === 1) return expression(this.cast(args[0], type), type);
+        const values = args.map((arg) => this.cast(arg, numeric(type.base, arg.type.lanes)));
+        return this.vector(type, values);
       }
 
       if (!args.length || (!singleMath.has(name) && !combineMath.has(name))) this.fail('unsupported function "' + name + '"', node);
+      return this.math(name, args, node);
+    }
+
+    bitcast(value, type) {
+      return expression('as_' + this.itemName(type) + '(' + this.cast(value, concrete(value.type)) + ')', type);
+    }
+
+    select(args, type) {
+      const values = args.slice(0, 2).map((value) => this.cast(value, type));
+      if (type.base === 'bool') {
+        return expression('(' + args[2].code + ' ? ' + values[1] + ' : ' + values[0] + ')', type);
+      }
+      const mask = type.lanes === 1 || args[2].type.lanes > 1 ? args[2].code : '-(int)(' + args[2].code + ')';
+      return expression('select(' + [...values, '(' + this.itemName(numeric(type.base === 'u32' ? 'u32' : 'i32', type.lanes)) + ')(' + mask + ')'].join(', ') + ')', type);
+    }
+
+    barrier(name) {
+      return expression('barrier(' + (name === 'workgroupBarrier' ? 'CLK_LOCAL_MEM_FENCE' : 'CLK_GLOBAL_MEM_FENCE') + ')', voidType);
+    }
+
+    vector(type, values) {
+      return expression('(' + this.itemName(type) + ')(' + values.join(', ') + ')', type);
+    }
+
+    aggregate(type, values) {
+      return expression('(' + this.itemName(type) + '){' + values + '}', type);
+    }
+
+    math(name, args, node) {
       let type = concrete(args[0].type);
       let result = type;
       let builtin = name;
       let values = args.map((arg) => arg.code);
       if (name === 'fract') {
-        const key = itemName(type);
+        const key = this.itemName(type);
         builtin = 'wg_fract_' + key;
         this.fractTypes.set(key, builtin);
       } else if (name === 'saturate') {
         builtin = 'clamp';
-        values.push(zero(type), '(' + itemName(type) + ')(1)');
+        values.push(this.zero(type), '(' + this.itemName(type) + ')(1)');
       } else if (name === 'abs' && type.base === 'f32') {
         builtin = 'fabs';
       } else if (['inverseSqrt', 'faceForward', 'countOneBits', 'countLeadingZeros'].includes(name)) {
@@ -656,11 +696,11 @@
       } else if (name !== 'ldexp' && name !== 'refract') {
         type = concrete(args.map((arg) => arg.type).reduce(common));
         result = type;
-        values = args.map((arg) => cast(arg, type));
+        values = args.map((arg) => this.cast(arg, type));
         if (type.base === 'f32' && (name === 'min' || name === 'max')) builtin = 'f' + name;
       }
       const code = builtin + '(' + values.join(', ') + ')';
-      return expression(name === 'abs' && type.base === 'i32' ? 'as_' + itemName(type) + '(' + code + ')' : code, result);
+      return expression(name === 'abs' && type.base === 'i32' ? 'as_' + this.itemName(type) + '(' + code + ')' : code, result);
     }
 
     storageIndex(node, env) {
@@ -681,10 +721,10 @@
         const initial = node.value && this.expr(node.value, env);
         if (!initial && !node.type) this.fail('variable has no type or initial value', node);
         const type = node.type ? this.resolveType(node.type, env) : concrete(initial.type);
-        if (!itemName(type)) this.fail('runtime-sized private array', node);
+        if (!this.itemName(type)) this.fail('runtime-sized private array', node);
         const name = userName(node.name);
         env.set(node.name, expression(name, type));
-        return itemName(type) + ' ' + name + ' = ' + (initial ? cast(initial, type) : zero(type));
+        return this.itemName(type) + ' ' + name + ' = ' + (initial ? this.cast(initial, type) : this.zero(type));
       }
       if (node.target.kind === 'name' && node.target.token.value === '_') return '(void)(' + this.expr(node.value, env).code + ')';
       const storage = this.storageIndex(node.target, env);
@@ -693,19 +733,20 @@
       if (storage) scope.set(storage.node, indexName);
       const target = this.expr(node.target, scope);
       const rhs = node.value && this.expr(node.value, env);
-      const assignment = (value) => {
-        if (!rhs) return target.code + node.op;
-        const op = node.op;
-        if (op === '%=' && target.type.base === 'f32') return target.code + ' = fmod(' + target.code + ', ' + value + ')';
-        return target.code + ' ' + op + ' ' + value;
-      };
-      if (!storage) return assignment(rhs && cast(rhs, target.type));
+      const assignment = (value) => this.assignment(target, node.op, rhs ? value : null);
+      if (!storage) return assignment(rhs && this.cast(rhs, target.type));
       if (inline) this.fail('a storage write in a for-loop initializer or update is not supported', node);
       const index = this.expr(storage.node.index, env);
       const valueName = 'wg_value_' + this.tempId++;
       return '{ uint ' + indexName + ' = (uint)(' + index.code + '); ' +
-        (rhs ? itemName(target.type) + ' ' + valueName + ' = ' + cast(rhs, target.type) + '; ' : '') +
+        (rhs ? this.itemName(target.type) + ' ' + valueName + ' = ' + this.cast(rhs, target.type) + '; ' : '') +
         'if (' + indexName + ' < ' + storage.capacity + 'u) ' + assignment(valueName) + '; }';
+    }
+
+    assignment(target, op, value) {
+      if (value === null) return target.code + op;
+      if (op === '%=' && target.type.base === 'f32') return target.code + ' = fmod(' + target.code + ', ' + value + ')';
+      return target.code + ' ' + op + ' ' + value;
     }
 
     block(body, env, depth, returnType) {
@@ -737,13 +778,13 @@
         case 'switch': {
           const value = this.expr(node.value, env);
           const labels = (items) => items.map((item) => indent + '    ' +
-            (item ? 'case ' + cast(this.expr(item, env), value.type) : 'default') + ':').join('\n');
+            (item ? 'case ' + this.cast(this.expr(item, env), value.type) : 'default') + ':').join('\n');
           code = 'switch (' + value.code + ') {\n' + node.cases.map((branch) => labels(branch.labels) + ' ' +
             this.block([...branch.body, { kind: 'break' }], env, depth + 1, returnType)).join('\n') + '\n' + indent + '}';
           break;
         }
         case 'return':
-          code = 'return' + (node.value ? ' ' + cast(this.expr(node.value, env), returnType) : '') + ';';
+          code = 'return' + (node.value ? ' ' + this.cast(this.expr(node.value, env), returnType) : '') + ';';
           break;
         case 'break': case 'continue': code = node.kind + ';'; break;
         case 'empty': code = ';'; break;
@@ -752,47 +793,56 @@
       return indent + code;
     }
 
+    workgroupSize(fn) {
+      const values = fn.attrs.get('workgroup_size') ?? [];
+      if (values.length < 1 || values.length > 3) this.fail('invalid compute workgroup size', fn);
+      return [0, 1, 2].map((axis) => values[axis] ? this.expr(values[axis], new Map()).code : '1');
+    }
+
+    kernelSignature(fn, params) {
+      return '__kernel __attribute__((reqd_work_group_size(' + this.workgroupSize(fn).join(', ') + '))) void wgstudio_kernel(' + params.join(', ') + ')';
+    }
+
+    helperQualifier() { return 'static inline '; }
+
     signature(fn, entry) {
       const params = this.resources.map((item) => item.capacity === undefined ? 'uint ' + item.code :
-        itemName({ pointer: 'storage', element: item.type, readOnly: item.readOnly }) + ' ' + item.code);
-      if (entry) {
-        const values = fn.attrs.get('workgroup_size') ?? [];
-        if (values.length < 1 || values.length > 3) this.fail('invalid compute workgroup size', fn);
-        const group = [0, 1, 2].map((axis) => values[axis] ? this.expr(values[axis], new Map()).code : '1');
-        return '__kernel __attribute__((reqd_work_group_size(' + group.join(', ') + '))) void wgstudio_kernel(' + params.join(', ') + ')';
+        this.itemName({ pointer: 'storage', element: item.type, readOnly: item.readOnly }) + ' ' + item.code);
+      if (entry) return this.kernelSignature(fn, params);
+      params.unshift(...fn.params.map((param) => this.itemName(this.resolveType(param.type)) + ' ' + userName(param.name)));
+      params.push(...this.privateVariables.map((item) => this.privatePointer(item.type) + ' ' + item.pointer));
+      return this.helperQualifier() + this.itemName(this.resolveType(fn.type)) + ' wg_fn_' + fn.name + '(' + (params.join(', ') || 'void') + ')';
+    }
+
+    builtin(builtin, fn) {
+      if (Object.hasOwn(builtinVectors, builtin)) {
+        return '(uint3)(' + [0, 1, 2].map((axis) => '(uint)' + builtinVectors[builtin] + '(' + axis + ')').join(', ') + ')';
       }
-      params.unshift(...fn.params.map((param) => itemName(this.resolveType(param.type)) + ' ' + userName(param.name)));
-      params.push(...this.privateVariables.map((item) => '__private ' + itemName(item.type) + '* ' + item.pointer));
-      return 'static inline ' + itemName(this.resolveType(fn.type)) + ' wg_fn_' + fn.name + '(' + (params.join(', ') || 'void') + ')';
+      if (builtin === 'local_invocation_index') {
+        return '(uint)(get_local_id(0) + get_local_size(0) * (get_local_id(1) + get_local_size(1) * get_local_id(2)))';
+      }
+      this.fail('unsupported compute builtin "' + builtin + '"', fn);
     }
 
     functionBody(fn, entry) {
       const env = new Map();
       const inputs = entry ? this.privateVariables.flatMap((item) => [
         '    ' + item.declare + ';',
-        '    __private ' + itemName(item.type) + '* ' + item.pointer + ' = &' + item.value + ';',
+        '    ' + this.privatePointer(item.type) + ' ' + item.pointer + ' = &' + item.value + ';',
       ]) : [];
       for (const param of fn.params) {
         const type = this.resolveType(param.type);
         const name = userName(param.name);
         env.set(param.name, expression(name, type));
         if (!entry) continue;
-        const builtin = param.attrs.get('builtin')?.[0]?.token.value;
-        let code;
-        if (Object.hasOwn(builtinVectors, builtin)) {
-          code = '(uint3)(' + [0, 1, 2].map((axis) => '(uint)' + builtinVectors[builtin] + '(' + axis + ')').join(', ') + ')';
-        } else if (builtin === 'local_invocation_index') {
-          code = '(uint)(get_local_id(0) + get_local_size(0) * (get_local_id(1) + get_local_size(1) * get_local_id(2)))';
-        } else {
-          this.fail('unsupported compute builtin "' + builtin + '"', fn);
-        }
-        inputs.push('    ' + itemName(type) + ' ' + name + ' = ' + code + ';');
+        const code = this.builtin(param.attrs.get('builtin')?.[0]?.token.value, fn);
+        inputs.push('    ' + this.itemName(type) + ' ' + name + ' = ' + code + ';');
       }
       const block = this.block(fn.body, env, 0, this.resolveType(fn.type));
       return inputs.length ? '{\n' + inputs.join('\n') + block.slice(1) : block;
     }
 
-    emit() {
+    emit(header, footer) {
       const entrySignature = this.signature(this.entry, true);
       const entryBody = this.functionBody(this.entry, true);
       const helpers = [];
@@ -802,19 +852,192 @@
       const math = Array.from(this.fractTypes, ([type, name]) =>
         'static inline ' + type + ' ' + name + '(' + type + ' value) { return value - floor(value); }');
       return [
-        '// Generated from WGSL by WebGPUStudio. OpenCL C 1.2.',
+        header,
         ...this.prelude, ...math,
         ...helpers.map(({ signature }) => signature + ';'),
         ...helpers.map(({ signature, body }) => signature + ' ' + body),
-        entrySignature + ' ' + entryBody, '',
+        entrySignature + ' ' + entryBody, footer,
       ].join('\n\n');
+    }
+  }
+
+  const cudaFloatMath = new Set(('sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh ceil floor trunc ' +
+    'sqrt exp exp2 log log2 atan2 pow fma ldexp').split(' '));
+  const cudaGeometry = new Set(['cross', 'dot', 'distance', 'length', 'normalize', 'reflect', 'refract', 'faceForward']);
+
+  class CudaEmitter extends ComputeEmitter {
+    itemName(type) {
+      if (type.pointer) {
+        const element = type.element.count === null ? type.element.element : type.element;
+        return (type.readOnly ? 'const ' : '') + this.itemName(element) + '*';
+      }
+      if (!type.base) return type.cname;
+      const scalar = scalarNames[type.base];
+      return type.lanes === 1 ? scalar : 'wg_vec<' + scalar + ', ' + type.lanes + '>';
+    }
+
+    cast(value, type) {
+      if (same(value.type, type) || type.pointer || !type.base) return value.code;
+      const scalar = scalarNames[type.base];
+      if (type.lanes > 1) return 'wg_vec_cast<' + scalar + ', ' + type.lanes + '>(' + value.code + ')';
+      return 'wg_scalar_cast<' + scalar + '>(' + value.code + ')';
+    }
+
+    zero(type) { return this.itemName(type) + '{}'; }
+
+    privatePointer(type) { return this.itemName(type) + '*'; }
+
+    clampIndex(index, limit) { return 'wg_min((uint)(' + index + '), (uint)(' + limit + ' - 1))'; }
+
+    vector(type, values) {
+      return expression('wg_make_vec<' + scalarNames[type.base] + ', ' + type.lanes + '>(' + values.join(', ') + ')', type);
+    }
+
+    aggregate(type, values) {
+      return expression(this.itemName(type) + '{' + values + '}', type);
+    }
+
+    swizzle(base, subfields) {
+      if (subfields.length === 1) return super.swizzle(base, subfields);
+      const components = Array.from(subfields, (field) => 'xyzw'.indexOf(field));
+      const type = numeric(base.type.base, components.length);
+      return expression('wg_swizzle<' + components.join(', ') + '>(' + base.code + ')', type);
+    }
+
+    componentwise(values, lanes, operation) {
+      if (lanes === 1) return '(' + operation(...values) + ')';
+      const params = values.map((_, i) => 'a' + i);
+      const lambda = '[](' + params.map((param) => 'auto ' + param).join(', ') +
+        ') { return ' + operation(...params) + '; }';
+      return 'wg_map<' + lanes + '>(' + [lambda, ...values].join(', ') + ')';
+    }
+
+    unary(op, value) {
+      if (op === '-' && value.type.base === 'i32') {
+        return expression(this.componentwise([value.code], value.type.lanes, (item) => 'wg_negate(' + item + ')'), value.type);
+      }
+      return expression(this.componentwise([value.code], value.type.lanes, (item) => op + '(' + item + ')'), value.type);
+    }
+
+    operation(op, type, left, right) {
+      const signed = concrete(type).base === 'i32';
+      return this.componentwise([left, right], type.lanes, (a, b) => {
+        if (op === '%' && concrete(type).base === 'f32') return 'fmodf(' + a + ', ' + b + ')';
+        if (op === '<<') {
+          const bits = '(static_cast<uint>(' + a + ') << (' + b + ' & 31u))';
+          return signed ? 'wg_scalar_cast<int>(' + bits + ')' : bits;
+        }
+        if (op === '>>') return '(' + a + ' >> (' + b + ' & 31u))';
+        if (signed && ['+', '-', '*'].includes(op)) {
+          return 'wg_scalar_cast<int>(static_cast<uint>(' + a + ') ' + op + ' static_cast<uint>(' + b + '))';
+        }
+        if (['i32', 'u32'].includes(concrete(type).base) && (op === '/' || op === '%')) {
+          return (op === '/' ? 'wg_divide(' : 'wg_remainder(') + a + ', ' + b + ')';
+        }
+        return '(' + a + ' ' + op + ' ' + b + ')';
+      });
+    }
+
+    binary(node, env) {
+      const left = this.expr(node.left, env);
+      const right = this.expr(node.right, env);
+      const op = node.token.value;
+      const shift = op === '<<' || op === '>>';
+      const type = shift ? concrete(left.type) : common(left.type, right.type);
+      const rightType = shift ? numeric('u32', type.lanes) : type;
+      const result = ['==', '!=', '<', '>', '<=', '>=', '&&', '||'].includes(op) ? numeric('bool', type.lanes) : type;
+      return expression(this.operation(op, type, this.cast(left, type), this.cast(right, rightType)), result);
+    }
+
+    assignment(target, op, value) {
+      if (op === '=') return super.assignment(target, op, value);
+      const operator = value === null ? op[0] : op.slice(0, -1);
+      const code = this.operation(operator, target.type, 'current', 'rhs');
+      return 'wg_update(' + target.code + ', ' + (value ?? '1') +
+        ', [](auto current, auto rhs) { return ' + code + '; })';
+    }
+
+    bitcast(value, type) {
+      return expression(this.componentwise([value.code], type.lanes, (item) =>
+        'wg_bitcast<' + scalarNames[type.base] + '>(' + item + ')'), type);
+    }
+
+    select(args, type) {
+      const values = [...args.slice(0, 2).map((value) => this.cast(value, type)), args[2].code];
+      return expression(this.componentwise(values, type.lanes, (a, b, condition) =>
+        'wg_select(' + a + ', ' + b + ', ' + condition + ')'), type);
+    }
+
+    barrier() { return expression('__syncthreads()', voidType); }
+
+    math(name, args) {
+      if (cudaGeometry.has(name)) {
+        const input = concrete(args[0].type);
+        const result = ['dot', 'distance', 'length'].includes(name) ? numeric(input.base) : input;
+        const values = args.map((arg, index) => this.cast(arg, name === 'refract' && index === 2 ? numeric('f32') : input));
+        return expression('wg_' + name + '(' + values.join(', ') + ')', result);
+      }
+
+      const type = concrete(name === 'ldexp' ? args[0].type : args.map((arg) => arg.type).reduce(common));
+      const float = type.base === 'f32';
+      const builtins = {
+        round: 'rintf', fract: 'wg_fract', saturate: '__saturatef', clamp: 'wg_clamp', sign: 'wg_sign',
+        abs: float ? 'fabsf' : 'wg_abs', inverseSqrt: 'rsqrtf', radians: 'wg_radians', degrees: 'wg_degrees',
+        min: float ? 'fminf' : 'wg_min', max: float ? 'fmaxf' : 'wg_max', step: 'wg_step',
+        smoothstep: 'wg_smoothstep', mix: 'wg_mix',
+        countOneBits: 'wg_popcount', countLeadingZeros: 'wg_clz', reverseBits: 'wg_reverse_bits',
+      };
+      const builtin = cudaFloatMath.has(name) ? name + 'f' : builtins[name];
+      const values = args.map((value, i) => this.cast(value, name === 'ldexp' && i === 1 ? numeric('i32', type.lanes) : type));
+      return expression(this.componentwise(values, type.lanes, (...items) => builtin + '(' + items.join(', ') + ')'), type);
+    }
+
+    kernelSignature(fn, params) {
+      return 'static __global__ void wgstudio_kernel(' + params.join(', ') + ')';
+    }
+
+    helperQualifier() { return 'static __device__ inline '; }
+
+    builtin(builtin, fn) {
+      const values = {
+        global_invocation_id: 'blockIdx.{} * blockDim.{} + threadIdx.{}',
+        local_invocation_id: 'threadIdx.{}',
+        workgroup_id: 'blockIdx.{}',
+        num_workgroups: 'gridDim.{}',
+      };
+      if (Object.hasOwn(values, builtin)) {
+        const axes = Array.from('xyz', (axis) => values[builtin].replaceAll('{}', axis));
+        return 'wg_vec<uint, 3>{' + axes.join(', ') + '}';
+      }
+      if (builtin === 'local_invocation_index') {
+        return 'threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z)';
+      }
+      return super.builtin(builtin, fn);
+    }
+
+    emit(launcher) {
+      const group = this.workgroupSize(this.entry);
+      const footer = [
+        'cudaError_t ' + launcher + '(dim3 grid, void** args, cudaStream_t stream) {',
+        '    return cudaLaunchKernel(wgstudio_kernel, grid, dim3(' + group.join(', ') + '), args, 0, stream);',
+        '}',
+        '',
+      ].join('\n');
+      return super.emit('// Generated from WGSL by WebGPUStudio. CUDA C++.\n#include "cuda-helpers.cuh"', footer);
     }
   }
 
   function translate(source, entry, bindings) {
     const parser = new Parser(source);
-    return new OpenClEmitter(parser.module(), entry, bindings, parser).emit();
+    return new ComputeEmitter(parser.module(), entry, bindings, parser)
+      .emit('// Generated from WGSL by WebGPUStudio. OpenCL C 1.2.', '');
   }
 
   global.WebGPUStudioOpenCL = { translate };
+  global.WebGPUStudioCuda = {
+    translate(source, entry, bindings, launcher) {
+      const parser = new Parser(source);
+      return new CudaEmitter(parser.module(), entry, bindings, parser).emit(launcher);
+    },
+  };
 })(typeof window !== 'undefined' ? window : globalThis);

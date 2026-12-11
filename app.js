@@ -3950,7 +3950,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let exporting = false;
 
     const refresh = () => {
-      const supported = engine.value === 'cpp' && ['wgsl', 'opencl'].includes(simulation.value);
+      const supported = window.WebGPUStudioStandalone.supports(engine.value, simulation.value);
       create.disabled = exporting || !supported;
       availability.classList.toggle('hidden', supported);
     };
@@ -3973,6 +3973,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (create.disabled) return;
       exporting = true;
       refresh();
+      const engineLanguage = engine.value;
       const target = simulation.value;
       setStatus(t('export.creating', null, 'Création de l’archive…'));
       try {
@@ -3980,7 +3981,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const archive = await window.WebGPUStudioStandalone.create(
           getSimulationProject(), {
             name,
+            engine: engineLanguage,
             target,
+            language: document.documentElement.lang,
             view2D: view2D.checked,
             view3D: view3D.checked,
             selectedBufferId: selectedTextureId,
@@ -3989,7 +3992,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const url = URL.createObjectURL(archive);
         const link = document.createElement('a');
         link.href = url;
-        link.download = sanitizeProjectFileName(name) + '-cpp-' + target + '.zip';
+        link.download = sanitizeProjectFileName(name) + '-' + engineLanguage + '-' + target + '.zip';
         document.body.appendChild(link);
         link.click();
         link.remove();

@@ -1,0 +1,58 @@
+:root {
+  color-scheme: dark;
+  color: #edf2f7;
+  background: #101820;
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { max-width: 72rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+header { margin-bottom: 1.5rem; }
+h1 { margin: 0; font-size: clamp(1.7rem, 4vw, 2.8rem); line-height: 1.15; overflow-wrap: anywhere; }
+p { margin: 0; }
+#status { margin-top: .5rem; color: #b7c8d6; white-space: pre-wrap; overflow-wrap: anywhere; }
+#status.error { color: #ffb6ad; }
+
+.panel {
+  margin-bottom: .8rem;
+  padding: .8rem;
+  background: #192630;
+  border: 1px solid #354655;
+  border-radius: .65rem;
+}
+
+.controls, .actions, label { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.controls { justify-content: space-between; }
+.counter { white-space: nowrap; color: #b7c8d6; }
+.counter strong { margin-inline-start: .45rem; color: #edf2f7; font-variant-numeric: tabular-nums; }
+.buffer-label { min-width: 0; }
+.buffer-label select { min-width: 0; max-width: min(60vw, 24rem); }
+
+button, select {
+  background: #253643;
+  color: inherit;
+  border: 1px solid #526574;
+  border-radius: .4rem;
+  font: inherit;
+  padding: .4rem .8rem;
+}
+
+button:not(:disabled), select:not(:disabled) { cursor: pointer; }
+button:not(:disabled):hover { background: #344b5c; }
+#run:not(:disabled) { color: #10251c; background: #80dfac; border-color: #80dfac; font-weight: 650; }
+#run:not(:disabled):hover { background: #a4efc6; }
+button:disabled, select:disabled { opacity: .48; }
+:focus-visible { outline: 2px solid #9deac0; outline-offset: 3px; }
+input[type="range"] { width: min(38vw, 13rem); accent-color: #80dfac; }
+output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+
+#view-controls:not([hidden]) { margin-bottom: .7rem; }
+canvas { display: block; width: 100%; aspect-ratio: 8 / 5; border-radius: .3rem; background: #0c131a; touch-action: none; }
+.help { margin-top: .55rem; color: #b7c8d6; font-size: .9rem; }
+
+@media (max-width: 30rem) {
+  .controls { justify-content: start; }
+  #buffers select { max-width: 63vw; }
+}

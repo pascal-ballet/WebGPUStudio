@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebGPUStudio</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1 id="project-name">WebGPUStudio</h1>
+      <p id="status" role="status">Loading simulation…</p>
+    </header>
+    <noscript>Enable JavaScript to run this simulation.</noscript>
+    <section class="panel controls" aria-label="Simulation">
+      <div class="actions">
+        <button id="run" type="button" disabled>Run</button>
+        <button id="step" type="button" disabled>Step</button>
+        <button id="reset" type="button" disabled>Reset</button>
+      </div>
+      <p class="counter"><span id="steps-label">Steps</span> <strong id="steps">0</strong></p>
+    </section>
+    <section id="buffers" class="panel controls" hidden>
+      <label class="buffer-label" for="buffer"><span id="buffer-label">Buffer</span>
+        <select id="buffer"></select>
+      </label>
+      <button id="download" type="button" disabled>Download buffer</button>
+    </section>
+    <section id="preview" class="panel" hidden>
+      <div id="view-controls" class="controls">
+        <label id="view-label" for="mode" hidden><span id="mode-label">View</span>
+          <select id="mode">
+            <option value="2d">2D</option>
+            <option value="3d">3D</option>
+          </select>
+        </label>
+        <label id="slice-label" for="slice"><span>Z</span>
+          <input type="range" id="slice" min="0" max="0" value="0">
+          <output for="slice" id="depth">0</output>
+        </label>
+      </div>
+      <canvas id="canvas" width="960" height="600" tabindex="0" aria-label="Simulation preview"></canvas>
+      <p id="preview-help" class="help"></p>
+    </section>
+  </main>
+  <script>
+    if (location.protocol === 'file:') {
+      document.getElementById('status').textContent = 'Open this application via localhost. See README.md.';
+    }
+  </script>
+</body>
+</html>

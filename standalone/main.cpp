@@ -17,6 +17,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef WITH_CUDA
+#include <cuda_runtime_api.h>
+#endif
+
 namespace fs = std::filesystem;
 static_assert(std::endian::native == std::endian::little, "Simulation buffers use little-endian data.");
 
@@ -34,6 +38,9 @@ struct ShaderSpec {
     const char* file;
     const char* entryPoint;
     std::vector<size_t> buffers;
+#ifdef WITH_CUDA
+    cudaError_t (*launch)(dim3, void**, cudaStream_t);
+#endif
 };
 
 enum class Op { Dispatch, Loop, End };
@@ -82,6 +89,8 @@ void forEachDispatch(std::vector<uint32_t>& loopCounters, Dispatch dispatch) {
 
 #ifdef WITH_OPENCL
 #include "opencl.inc"
+#elif defined(WITH_CUDA)
+#include "cuda.inc"
 #else
 #include "webgpu.inc"
 #endif
